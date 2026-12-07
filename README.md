@@ -582,6 +582,12 @@ tiene otro Lead/Deal en seguimiento; el envío no se afecta.
 
 Editar `DOCTYPE_EMAIL_MAP` en `communication.py` para agregar rutas.
 
+**Sin copias a las cuentas de la empresa.** «Responder a todos» copia en CC la
+cuenta por la que entró el ticket (p. ej. soporte@). Esa copia regresaba al
+buzón, se descargaba como correo recibido y duplicaba el hilo. Al enviar desde
+un ticket, Lead o Deal, se quitan del CC y del BCC las direcciones de cualquier
+*Email Account* del sitio. El Para no se modifica.
+
 ## Diagnóstico
 
 ### Verificar cadena email → agente

@@ -528,6 +528,12 @@ vista_previa("<deal>")` in `bench console`. See the Spanish README for details.
 
 Edit `DOCTYPE_EMAIL_MAP` in `communication.py` to add routes.
 
+**No copies to company accounts.** "Reply All" copies the account the ticket came
+in through (e.g. support@) in CC. That copy came back to the mailbox, was
+fetched as a received email and duplicated the thread. When sending from a
+ticket, Lead or Deal, the addresses of any *Email Account* on the site are
+removed from CC and BCC. The To field is not changed.
+
 ## Troubleshooting
 
 ### Check the email → agent chain

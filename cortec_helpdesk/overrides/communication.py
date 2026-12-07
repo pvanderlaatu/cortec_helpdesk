@@ -113,6 +113,62 @@ def route_email_by_doctype(doc, method=None):
     )
 
 
+def drop_company_addresses_from_copies(doc, method=None):
+    """
+    Hook ``before_insert`` en Communication.
+
+    "Responder a todos" copia en CC la cuenta por la que entró el correo
+    (soporte@…). Al enviar, ese CC regresa al buzón de la empresa, se
+    descarga como un correo recibido y queda duplicado en el ticket.
+
+    Quita del CC y del BCC las direcciones de las cuentas de correo de la
+    empresa (Email Account). Solo en correos salientes de los doctypes de
+    DOCTYPE_CATEGORY_MAP; el Para no se toca.
+    """
+    if doc.communication_medium != "Email" or doc.sent_or_received != "Sent":
+        return
+    if doc.get("reference_doctype") not in DOCTYPE_CATEGORY_MAP:
+        return
+
+    company = _company_addresses()
+    if not company:
+        return
+
+    for fieldname in ("cc", "bcc"):
+        value = doc.get(fieldname)
+        if not value:
+            continue
+        kept = [p for p in _split_recipients(value) if _address_of(p) not in company]
+        if len(kept) != len(_split_recipients(value)):
+            doc.set(fieldname, ", ".join(kept))
+
+
+def _company_addresses() -> set[str]:
+    rows = frappe.get_all("Email Account", fields=["email_id"])
+    return {(r.email_id or "").strip().lower() for r in rows if r.email_id}
+
+
+def _split_recipients(value: str) -> list[str]:
+    """Separa por comas respetando las comillas dobles de los nombres."""
+    parts, current, in_quotes = [], "", False
+    for char in value:
+        if char == '"':
+            in_quotes = not in_quotes
+        if char == "," and not in_quotes:
+            parts.append(current.strip())
+            current = ""
+        else:
+            current += char
+    parts.append(current.strip())
+    return [p for p in parts if p]
+
+
+def _address_of(part: str) -> str:
+    from email.utils import parseaddr
+
+    return (parseaddr(part)[1] or part).strip().lower()
+
+
 def route_email_queue_by_doctype(doc, method=None):
     """
     Hook ``before_insert`` en Email Queue.

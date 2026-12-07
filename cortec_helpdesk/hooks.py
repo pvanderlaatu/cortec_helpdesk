@@ -115,7 +115,10 @@ doc_events = {
         "on_update": "cortec_helpdesk.overrides.raven_channel.on_ticket_update",
     },
     "Communication": {
-        "before_insert": "cortec_helpdesk.overrides.communication.route_email_by_doctype",
+        "before_insert": [
+            "cortec_helpdesk.overrides.communication.drop_company_addresses_from_copies",
+            "cortec_helpdesk.overrides.communication.route_email_by_doctype",
+        ],
         "after_insert": "cortec_helpdesk.overrides.alerts.on_communication",
     },
     "Email Queue": {
