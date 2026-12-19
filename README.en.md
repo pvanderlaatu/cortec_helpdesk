@@ -33,6 +33,9 @@ AGPL-3.0-or-later — see the [LICENSE](LICENSE) file.
 8. **Erasure and revocation requests** — a case file with the deadlines of
    Decree 37554-JP, a search across everything Frappe stores about the data
    subject, and irreversible anonymization.
+9. **Signed WhatsApp webhook** — only processes what Meta signed with the App
+   Secret, and processes it as a dedicated user instead of Guest (fixes the
+   403 that kept incoming messages from being saved).
 
 ## Layout
 
@@ -64,6 +67,7 @@ cortec_helpdesk/
         ├── raven.py             # Raven channel
         ├── raven_channel.py     # Ticket alerts to a Raven channel
         ├── whatsapp_message.py  # attachments: upload to Meta
+        ├── whatsapp_webhook.py  # Meta webhook: signature and dedicated user
         ├── signature.py         # different signature in CRM and Helpdesk
         ├── browser_alerts.py    # audible alerts in /crm and /helpdesk
         ├── alert_sound.py       # each agent's own alert sound
@@ -503,6 +507,61 @@ and an empty Field Names; then create a new CRM Form Script (CRM Deal, Form,
 Enabled) with the contents of `crm_form_scripts/crm_deal_enviar_disponibilidad.js`.
 Dry run: `from cortec_helpdesk.api.whatsapp_disponibilidad import vista_previa;
 vista_previa("<deal>")` in `bench console`. See the Spanish README for details.
+
+### 14. WhatsApp webhook (Meta signature)
+
+The `frappe_whatsapp` webhook runs as **Guest** and accepts any POST. When an
+incoming message is saved, CRM's `on_update` (`notify_agent`) looks up the
+Lead/Deal assignees with `check_permission("read")`; Guest lacks it, the
+request ends in **403** and the whole message is lost.
+
+`overrides/whatsapp_webhook.py` replaces the
+`frappe_whatsapp.utils.webhook.webhook` endpoint (`override_whitelisted_methods`)
+without touching `frappe_whatsapp` or CRM:
+
+- **GET** (Meta's `hub.verify_token` check) goes straight to the original.
+- **POST** computes the HMAC-SHA256 of the raw body with the **App Secret** and
+  compares it with the `X-Hub-Signature-256` header. On a match it runs the
+  original **as the webhook user** and switches back to Guest afterwards, even
+  on errors. Otherwise it answers **403 without processing anything**.
+- **No secret configured means everything is rejected (fail-closed).**
+  Rejections go to the `cortec_helpdesk` log (reason, IP and size; never the
+  payload) and to Error Log at most once every 10 minutes per reason.
+
+**Per-site configuration** (`site_config.json`, never in the repository):
+
+| Key | Content |
+| --- | --- |
+| `whatsapp_app_secret` | App Secret of the Meta App (App settings → Basic). **Required.** |
+| `whatsapp_webhook_user` | User the webhook runs as. Optional; defaults to `whatsapp-webhook@tecnocr.net`. |
+
+Each site needs **the secret of its own Meta App**.
+
+**The webhook user** is created by the `create_whatsapp_webhook_user` patch on
+migrate (idempotent): first name "WhatsApp", **System User** with the
+**Sales Manager** role, **no password and no welcome email, so it cannot log
+in**; it only acts inside the webhook after a valid Meta signature. Sales
+Manager is needed because CRM's own `has_permission`
+(`crm.permissions.org_hierarchy`) ignores DocPerms: with *Enable Sales
+Hierarchy* on, only Administrator, System Manager and a **Sales Manager who is
+not in CRM Sales Hierarchy** can read every Lead/Deal. **Do not add it to CRM
+Sales Hierarchy**; the patch warns if it is there (it does not remove it).
+
+Visible effects: the `owner` of incoming WhatsApp Messages, the Leads they
+create and the notifications changes from *Guest* to the webhook user, and jobs
+enqueued during the webhook run as that user.
+
+**Deployment**: (1) `bench --site <site> set-config whatsapp_app_secret '<App
+Secret>'` on each site **before** deploying; (2) rebuild the image and redeploy
+both stacks; (3) `bench --site <site> migrate`; (4) check that the
+`facebookexternalua` POSTs go from 403 to 200 and that new WhatsApp Notification
+Log and WhatsApp Message records appear.
+
+**Dry run** in `bench --site <site> console`:
+`exec(open("/home/frappe/frappe-bench/apps/cortec_helpdesk/cortec_helpdesk/tests/repro_webhook_console.py").read())`
+— signs a test message from the fake number `50600000001`, runs the full
+webhook with Meta, Telegram, email, realtime and commits blocked, prints any
+errors and rolls back.
 
 ## Ticket flow
 

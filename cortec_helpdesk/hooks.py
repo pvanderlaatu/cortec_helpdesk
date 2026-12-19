@@ -91,6 +91,9 @@ page_renderer = [
 override_whitelisted_methods = {
     "crm.api.get_user_signature": "cortec_helpdesk.overrides.signature.get_crm_signature",
     "helpdesk.api.auth.get_current_user_email_info": "cortec_helpdesk.overrides.signature.get_helpdesk_email_info",
+    # Webhook de WhatsApp: verifica la firma de Meta y procesa con un
+    # usuario propio en vez de Guest (ver overrides/whatsapp_webhook.py)
+    "frappe_whatsapp.utils.webhook.webhook": "cortec_helpdesk.overrides.whatsapp_webhook.webhook",
 }
 
 # ---------------------------------------------------------------------------

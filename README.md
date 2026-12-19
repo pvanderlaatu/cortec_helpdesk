@@ -33,6 +33,9 @@ AGPL-3.0-or-later — Ver archivo [LICENSE](LICENSE).
 9. **Disponibilidad por WhatsApp** — botón en el CRM Deal que le avisa al
    contacto, con una plantilla aprobada, que sus productos ya están en
    inventario (artículos, precio unitario y total con IVA).
+10. **Webhook de WhatsApp con firma verificada** — solo procesa lo que Meta
+    firmó con el App Secret, y lo procesa con un usuario propio en vez de
+    Guest (corrige el 403 que dejaba de registrar los mensajes entrantes).
 
 ## Estructura
 
@@ -65,6 +68,7 @@ cortec_helpdesk/
         ├── raven.py             # Canal Raven
         ├── raven_channel.py     # Alertas de tickets al canal de Raven
         ├── whatsapp_message.py  # Adjuntos: subida a Meta
+        ├── whatsapp_webhook.py  # Webhook de Meta: firma y usuario propio
         ├── signature.py         # Firma distinta en CRM y Helpdesk
         ├── browser_alerts.py    # Alertas audibles en /crm y /helpdesk
         ├── alert_sound.py       # Sonido de alerta propio de cada agente
@@ -557,6 +561,83 @@ escritura sobre el Deal.
 **Advertencia**: la referencia del mensaje (`CRM Deal`) la pueden reapuntar los
 hooks `validate` del CRM y de esta app (`route_outgoing_message`) si el número
 tiene otro Lead/Deal en seguimiento; el envío no se afecta.
+
+### 14. Webhook de WhatsApp (firma de Meta)
+
+El webhook de `frappe_whatsapp` corre como **Guest** y acepta cualquier POST.
+Al guardar un mensaje entrante, el `on_update` del CRM (`notify_agent`) busca
+a los asignados del Lead/Deal con `check_permission("read")`; Guest no tiene
+ese permiso, la petición termina en **403** y se pierde el mensaje entero
+(Meta lo reintenta durante horas y luego lo descarta).
+
+`overrides/whatsapp_webhook.py` reemplaza el endpoint
+`frappe_whatsapp.utils.webhook.webhook` (`override_whitelisted_methods`), sin
+tocar `frappe_whatsapp` ni el CRM:
+
+- **GET** (verificación de Meta con `hub.verify_token`): pasa tal cual al original.
+- **POST**: calcula el HMAC-SHA256 del cuerpo crudo con el **App Secret** y lo
+  compara con la cabecera `X-Hub-Signature-256`. Si coincide, procesa con el
+  original **como el usuario del webhook** y vuelve a Guest al terminar,
+  aunque falle. Si no, responde **403 sin procesar nada**.
+- **Sin secreto configurado se rechaza todo (fail-closed).** El rechazo queda
+  en el log `cortec_helpdesk` (motivo, IP y tamaño; nunca el payload) y en
+  Error Log ("CORTEC WhatsApp webhook: petición rechazada") como mucho una vez
+  cada 10 minutos por motivo.
+
+**Configuración, por sitio** (en `site_config.json`, nunca en el repositorio):
+
+| Clave | Contenido |
+| --- | --- |
+| `whatsapp_app_secret` | App Secret de la Meta App (developers.facebook.com → la app → *Configuración de la app* → *Básica*). **Obligatoria.** |
+| `whatsapp_webhook_user` | Usuario con el que se procesa. Opcional; por defecto `whatsapp-webhook@tecnocr.net`. |
+
+Cada sitio necesita **el secreto de su propia Meta App**: si
+`soporte.abmcr.com` usa otra app que `soporte.tecnocr.net`, su secreto es otro.
+
+**El usuario del webhook** lo crea el patch `create_whatsapp_webhook_user` al
+migrar (idempotente):
+
+- Nombre "WhatsApp", **System User** con el rol **Sales Manager**.
+- **No tiene contraseña ni recibe correo de bienvenida: no puede iniciar
+  sesión.** Solo actúa dentro del webhook, después de una firma válida de Meta.
+- Por qué Sales Manager y no un rol de solo lectura: el CRM decide el acceso
+  a Lead y Deal con su propio `has_permission` (`crm.permissions.org_hierarchy`),
+  que no mira los DocPerm. Con *Enable Sales Hierarchy* activo, solo deja leer
+  todo a Administrator, System Manager y a un **Sales Manager que no esté en
+  CRM Sales Hierarchy**.
+- **No lo agregue a CRM Sales Hierarchy.** Si aparece ahí, el patch lo avisa
+  al migrar (no lo quita) y el webhook puede volver a dar 403.
+
+Efectos visibles:
+
+- El `owner` de los WhatsApp Message entrantes, de los Leads que crean y de
+  las notificaciones pasa de *Guest* a `whatsapp-webhook@tecnocr.net`.
+- Los trabajos que se encolan durante el webhook (avisos de Telegram, Raven,
+  navegador) corren como ese usuario.
+
+**Despliegue** (en este orden):
+
+1. Antes de desplegar, en cada sitio:
+   ```bash
+   bench --site soporte.tecnocr.net set-config whatsapp_app_secret '<App Secret>'
+   ```
+   Si se despliega sin el secreto, todos los POST de Meta reciben 403.
+2. Reconstruir la imagen y redesplegar los dos stacks.
+3. `bench --site <sitio> migrate` (crea el usuario del webhook).
+4. Comprobar en el log de nginx/gunicorn que los POST de `facebookexternalua`
+   pasan de 403 a 200 y que aparecen WhatsApp Notification Log y WhatsApp
+   Message nuevos.
+
+**Probar sin guardar nada** — en `bench --site <sitio> console`:
+
+```python
+exec(open("/home/frappe/frappe-bench/apps/cortec_helpdesk/cortec_helpdesk/tests/repro_webhook_console.py").read())
+```
+
+Firma con un secreto de prueba un mensaje de texto del número falso
+`50600000001`, lo pasa por el webhook completo con todo lo externo bloqueado
+(Meta, Telegram, correo, realtime y commits), imprime los errores y hace
+rollback.
 
 ## Flujo de un ticket
 
