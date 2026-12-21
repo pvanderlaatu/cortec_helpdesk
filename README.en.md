@@ -52,6 +52,7 @@ cortec_helpdesk/
     ├── api/
     │   ├── __init__.py          # leads-intake Worker endpoints
     │   └── whatsapp_disponibilidad.py  # Deal "send availability" button
+    ├── chatbot.py               # single greeting for the WhatsApp chatbot
     ├── consent_log.py           # consent log
     ├── privacy.py               # erasure requests (Law 8968)
     ├── patches/                 # migration of the legacy consent fields
@@ -562,6 +563,19 @@ Log and WhatsApp Message records appear.
 — signs a test message from the fake number `50600000001`, runs the full
 webhook with Meta, Telegram, email, realtime and commits blocked, prints any
 errors and rolls back.
+
+### 15. WhatsApp chatbot: a single greeting
+
+When a message matches no chatbot rule, `frappe_whatsapp_chatbot` sends its
+*Default Response* **every time**. CORTEC leaves it empty and adds a Keyword
+Reply (Keywords `.`, Regex, Priority 1, Response Type Script, Script
+`cortec_helpdesk.chatbot.respuesta_unica`) that greets **once every 12 hours**:
+if anything (bot or agent) was sent to that number in the last 12 hours, it
+stays silent. If the Keyword Reply has a *Trigger Flow* (enabled), it starts
+that flow, e.g. a one-question flow that ends by stating business hours and
+transferring to an agent; otherwise it sends the Keyword Reply's *Response
+Text*. See the
+Spanish README for details.
 
 ## Ticket flow
 

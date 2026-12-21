@@ -36,6 +36,9 @@ AGPL-3.0-or-later — Ver archivo [LICENSE](LICENSE).
 10. **Webhook de WhatsApp con firma verificada** — solo procesa lo que Meta
     firmó con el App Secret, y lo procesa con un usuario propio en vez de
     Guest (corrige el 403 que dejaba de registrar los mensajes entrantes).
+11. **Una sola respuesta del chatbot** — lo que el bot de WhatsApp no
+    reconoce recibe, una vez cada 12 horas, una pregunta corta o un saludo,
+    no el mismo texto con cada mensaje.
 
 ## Estructura
 
@@ -53,6 +56,7 @@ cortec_helpdesk/
     ├── api/
     │   ├── __init__.py          # Endpoints del Worker leads-intake
     │   └── whatsapp_disponibilidad.py  # Botón «Enviar disponibilidad» del Deal
+    ├── chatbot.py               # Saludo único del chatbot de WhatsApp
     ├── consent_log.py           # Registro de consentimientos
     ├── privacy.py               # Solicitudes de supresión (Ley 8968)
     ├── patches/                 # Migración de los consentimientos antiguos
@@ -638,6 +642,55 @@ Firma con un secreto de prueba un mensaje de texto del número falso
 `50600000001`, lo pasa por el webhook completo con todo lo externo bloqueado
 (Meta, Telegram, correo, realtime y commits), imprime los errores y hace
 rollback.
+
+### 15. Chatbot de WhatsApp: un solo saludo
+
+Cuando un mensaje no coincide con ninguna regla del bot (`frappe_whatsapp_chatbot`),
+la app manda su *Default Response* **cada vez**: el cliente que retoma la
+conversación recibe el mismo texto con cada mensaje. En CORTEC el *Default
+Response* queda **vacío** y en su lugar responde
+`cortec_helpdesk.chatbot.respuesta_unica`, que responde **una sola vez cada 12
+horas**, con un flujo corto o con un saludo de texto: si a ese número se le envió cualquier mensaje (del bot o de un agente)
+en las últimas 12 horas, no responde. El agente recibe el aviso de Telegram de
+todos modos.
+
+Es Python y no un Server Script porque los Server Scripts están deshabilitados
+en el sitio.
+
+**Configuración** — en `/app/whatsapp-keyword-reply/new`:
+
+| Campo | Valor |
+| --- | --- |
+| Title | Respuesta por defecto |
+| Keywords | `.` |
+| Match Type | Regex |
+| Priority | 1 (la más baja: las demás reglas deben tener una mayor) |
+| Response Type | Script |
+| Script | `cortec_helpdesk.chatbot.respuesta_unica` |
+| Trigger Flow | opcional: el flujo que se arranca (debe estar habilitado) |
+| Response Text | el saludo si no hay flujo; si queda vacío, se usa el de `chatbot.py` |
+
+Y en `/app/whatsapp-chatbot`: *Default Response* vacío y *Session Timeout* 720.
+
+**Flujo sugerido** — en `/app/whatsapp-chatbot-flow/new`, por ejemplo
+«Consulta general», **sin Trigger Keywords** (solo lo arranca esta regla):
+
+| Campo | Valor |
+| --- | --- |
+| Initial Message | Hola, gracias por escribir a CORTEC. |
+| Paso 1 | Mensaje «¿En qué le podemos ayudar?», Input Type *Text*, Store As `consulta` |
+| Completion Message | Gracias. Un asesor le responde por este medio en horario de atención, de lunes a viernes de 9am a 5pm. |
+| On Complete Action | Run Script: la parte del Custom Script del flujo de captura que crea la *WhatsApp Agent Transfer*, para que el bot calle mientras atiende el agente |
+
+Si el flujo está deshabilitado o no arranca, se envía el *Response Text*.
+
+**Advertencia**: la app ejecuta el Custom Script de los flujos con `exec`, sin
+el sandbox de los Server Scripts. Solo administradores deben poder editar
+*WhatsApp Chatbot Flow*.
+
+**Probar** — desde un teléfono sin transferencia activa: «prueba uno» recibe la
+pregunta del flujo (o el saludo); al contestarla llega el mensaje de cierre;
+otro mensaje enseguida no recibe nada.
 
 ## Flujo de un ticket
 
